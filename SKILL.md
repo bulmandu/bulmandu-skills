@@ -47,7 +47,7 @@ description: Use when the user wants to understand something rather than change 
 **어떻게 그리나:** 라벨은 한국어 명사구. 조건 분기는 `├─`. 결과는 화살표 오른쪽에.
 
 ```
-  계약 문서 생성 (내 컴퓨터)
+  문서 생성 (내 컴퓨터)
        │
        ▼
   "팀에 올릴까요? [y/N]"
@@ -63,7 +63,7 @@ description: Use when the user wants to understand something rather than change 
   - `_announce()`가 호출되면… → "마지막에 이걸 물어봅니다"
 - **전문용어는 원어를 쓰고 각주를 단다.** 첫 등장 때 `EXTERNAL_WRITE`처럼 원어 그대로, 맨 끝 용어표에서 한국어로 푼다. 원어를 지우지 않는 이유는 나중에 코드에서 마주쳤을 때 알아보게 하려는 것이다.
 - **비유는 헷갈릴 만한 개념 하나당 최대 한 번.** 남발하면 비유끼리 충돌한다.
-- **코드 위치는 본문에 그대로** — `contract_studio.py:271` 형식.
+- **코드 위치는 본문에 그대로** — `slack_announce.py:21` 형식.
 - **확인하지 않은 건 확인하지 않았다고 쓴다.** 쉽게 쓰는 것과 대충 아는 것은 다르다.
 
 ## 작업 보고에 적용할 때
