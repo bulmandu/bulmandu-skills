@@ -38,7 +38,7 @@ Claude Code에서:
 
 ```bash
 git clone git@github.com:bulmandu/bulmandu-skills.git
-cp -R bulmandu-skills/skills/dear-kindergartner ~/.claude/skills/
+cp -R bulmandu-skills/plugins/dear-kindergartner/skills/dear-kindergartner ~/.claude/skills/
 ```
 
 `~/.claude/skills/` 안에 있어야 Claude Code가 찾는다.

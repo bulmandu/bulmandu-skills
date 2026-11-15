@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Before creating or updating a Confluence page, always load the ste100-writing skill first and write the body by its rules.\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}
