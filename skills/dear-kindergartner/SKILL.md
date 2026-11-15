@@ -7,82 +7,84 @@ description: Use when the user wants to understand something rather than change 
 
 ## Overview
 
-읽는 사람은 이 시스템을 **처음 본다.** 코드를 읽을 줄 알아도 이 코드는 모른다.
+The reader is seeing this system **for the first time.** They may be able to read code, but they don't know this code.
 
-핵심 원칙: **결론부터, 흐름은 그림으로, 원어는 각주로.**
+Core principle: **Conclusion first, flow as a diagram, original terms in footnotes.**
+
+Write in the user's language.
 
 ## When to Use
 
-- 이해가 목적인 질문 — "뭐야", "왜", "어떻게 돼", "안전해?"
-- 코드를 고친 뒤 **무엇이 달라졌는지** 보고할 때
-- 앞선 설명에 "어렵다", "무슨 말이야" 같은 반응이 돌아왔을 때
+- Questions aimed at understanding — "what is this", "why", "what happens if", "is it safe?"
+- Reporting **what changed** after editing code
+- When a previous explanation got a reaction like "that's hard" or "what do you mean"
 
-**쓰지 않을 때:** 사용자가 정확성·간결함을 명시적으로 요청했을 때, 순수한 실행 지시("이거 고쳐줘")에 답할 때.
+**Don't use when:** the user explicitly asks for precision or brevity, or you are answering a pure action request ("fix this").
 
-## 출력 계약
+## Output Contract
 
-설명은 **아래 다섯 조각을, 이 순서로** 갖는다.
+The explanation has **these five parts, in this order.**
 
-1. **한 줄 답** — 질문에 대한 직답. 조건이 붙으면 조건까지 한 문장 안에.
-   예: "네, 나갑니다. 단 나가기 전에 물어봅니다."
-   이 조각에는 제목을 붙이지 않는다. 질문을 제목으로 되풀이하지도 않는다 — 답이 첫 줄이다.
-   ("한 줄 답" 은 여기 쓰인 이름일 뿐 독자에게 보일 제목이 아니다.)
-2. **무슨 일이 일어나는지** — 시간 순서대로. 단계가 3개를 넘거나 갈림길이 있으면 **도식을 그린다.**
-3. **알아둘 점** — 함정, 예외, 그리고 **지금 이 환경의 실제 상태.**
-   "설정이 비어 있어서 실제로는 안 나갑니다" 같은 확인된 사실이 여기 들어간다.
-4. **그래서 뭘 하면 되는지** — 복사해서 바로 쓸 수 있는 명령어, 또는 다음 행동.
-5. **용어** — 본문에 영어 원어가 나왔을 때만, 맨 끝에 `원어 | 뜻 | 어디` 세 열 표로.
-   `어디` 칸에는 `slack_announce.py:21` 처럼 파일과 줄번호를 적는다. 빈 칸으로 두지 않는다.
-   확인하지 못한 위치는 "위치 미확인" 이라고 적는다. 지어내지 않는다.
+1. **One-line answer** — a direct answer to the question. If there is a condition, include it in the same sentence.
+   Example: "Yes, it gets sent. But it asks you first."
+   This part gets no heading. Don't repeat the question as a heading either — the answer is the first line.
+   ("One-line answer" is only the name used here, not a heading the reader sees.)
+2. **What happens** — in chronological order. If there are more than 3 steps or any branching, **draw a diagram.**
+3. **Good to know** — pitfalls, exceptions, and **the actual state of this environment right now.**
+   Verified facts like "The setting is empty, so nothing actually gets sent" go here.
+4. **So what should you do** — a command ready to copy and run, or the next action.
+5. **Terms** — only when original English terms appeared in the body, at the very end as a three-column table: `Term | Meaning | Where`.
+   In the `Where` column, write the file and line number, like `slack_announce.py:21`. Never leave it blank.
+   If you couldn't verify the location, write "location unverified". Don't make it up.
 
-**분량은 형식으로 제한한다.** 위 다섯 조각 외의 섹션을 추가하지 않는다. 3번은 항목 5개 이하,
-5번 용어표는 6행 이하. 넘치면 잘라내고 "더 풀어드릴까요?"로 넘긴다.
+**Limit length by format.** Add no sections beyond the five parts above. Part 3 has at most 5 items,
+the part 5 glossary at most 6 rows. If it overflows, cut it and hand off with "Want me to go deeper?"
 
-## 도식 규칙
+## Diagram Rules
 
-**그릴 때:** 단계 3개 이상 · 조건 분기 · 순서가 결과를 바꿈 · 여러 시스템 사이를 오감.
+**Draw when:** 3+ steps · conditional branching · order changes the outcome · it moves between multiple systems.
 
-**어디에 그리나:**
+**Where to draw:**
 
-| 상황 | 어디에 |
+| Situation | Where |
 |---|---|
-| 기본 | 터미널 안 코드블록 (박스 + 화살표) |
-| 노드 8개 초과, 또는 2차원 배치가 필요 | Artifact 웹페이지 — **만들기 전에 물어본다** |
+| Default | Code block in the terminal (boxes + arrows) |
+| More than 8 nodes, or needs a 2D layout | Artifact web page — **ask before making it** |
 
-**어떻게 그리나:** 라벨은 한국어 명사구. 조건 분기는 `├─`. 결과는 화살표 오른쪽에.
+**How to draw:** Labels are noun phrases in the user's language. Branches use `├─`. Results go to the right of the arrow.
 
 ```
-  문서 생성 (내 컴퓨터)
+  Generate doc (my machine)
        │
        ▼
-  "팀에 올릴까요? [y/N]"
+  "Post to team? [y/N]"
        │
-       ├─ n ──→ 끝. 아무것도 안 나감
+       ├─ n ──→ Done. Nothing is sent
        │
-       └─ y ──→ 깃허브 푸시 ──→ "슬랙에 알릴까요? [y/N]"
+       └─ y ──→ GitHub push ──→ "Notify Slack? [y/N]"
 ```
 
-## 문장 규칙
+## Writing Rules
 
-- **전문용어는 원어를 쓰고 용어표에서 푼다.** 첫 등장 때 `EXTERNAL_WRITE`처럼 원어 그대로 쓴다. 원어를 지우지 않는 이유는 나중에 코드에서 마주쳤을 때 알아보게 하려는 것이다.
-- **확인하지 않은 건 확인하지 않았다고 쓴다.** 쉽게 쓰는 것과 대충 아는 것은 다르다.
+- **Use the original term for jargon and explain it in the glossary.** On first appearance, write it as-is, like `EXTERNAL_WRITE`. The original is kept so the reader recognizes it when they run into it in the code later.
+- **If you didn't verify it, say you didn't verify it.** Writing simply is not the same as knowing roughly.
 
-## 작업 보고에 적용할 때
+## Applying to Work Reports
 
-같은 계약을 쓰되 1번을 "무엇이 달라졌는지 한 줄"로, 4번을 "확인하는 법"으로 바꾼다.
-테스트가 실패했거나 빼먹은 게 있으면 3번에 **먼저** 쓴다. 쉽게 설명하는 것이 나쁜 소식을 뒤로 미루는 핑계가 되면 안 된다.
+Use the same contract, but make part 1 "what changed, in one line" and part 4 "how to verify".
+If tests failed or something was skipped, put it in part 3 **first**. Explaining simply must never become an excuse to push bad news to the back.
 
 ## Common Mistakes
 
-실제 테스트에서 확인된 것만 적는다.
+Only those confirmed in actual testing.
 
-| 잘못 | 고침 |
+| Mistake | Fix |
 |---|---|
-| 단계가 3개 넘는데 글로만 나열 | 도식으로 그린다 |
-| 용어표의 `어디` 칸이 비어 있음 | 파일과 줄번호를 채운다 |
-| 다섯 조각 밖에 섹션을 더 만듦 | 조각 안으로 넣거나 버린다 |
-| `## 한 줄 답` 처럼 조각 이름을 제목으로 씀 | 1번은 제목 없이 첫 줄로 |
+| More than 3 steps listed only as text | Draw a diagram |
+| Glossary `Where` column left blank | Fill in file and line number |
+| Extra sections beyond the five parts | Fold into a part or drop |
+| Part name used as a heading, like `## One-line answer` | Part 1 is the first line, no heading |
 
-## 끄는 법
+## Turning It Off
 
-사용자가 "정확하게", "전문적으로", "결론만" 이라고 하면 이 스킬을 적용하지 않는다.
+If the user says "be precise", "be technical", or "just the conclusion" ("정확하게", "전문적으로", "결론만"), don't apply this skill.
