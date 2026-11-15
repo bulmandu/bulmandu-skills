@@ -1,0 +1,20 @@
+{
+  "name": "bulmandu-skills",
+  "owner": {
+    "name": "bulmandu"
+  },
+  "metadata": {
+    "description": "bulmandu가 만든 Claude Code 스킬 모음"
+  },
+  "plugins": [
+    {
+      "name": "dear-kindergartner",
+      "description": "시스템을 처음 보는 사람에게 설명하듯 답하게 만든다. 결론부터, 흐름은 그림으로, 원어는 각주로.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/dear-kindergartner"
+      ]
+    }
+  ]
+}

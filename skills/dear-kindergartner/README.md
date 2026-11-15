@@ -27,9 +27,18 @@ Claude Code 스킬. 시스템을 처음 보는 사람에게 설명하듯 답하�
 
 ## 설치
 
+Claude Code에서:
+
+```
+/plugin marketplace add bulmandu/bulmandu-skills
+/plugin install dear-kindergartner@bulmandu-skills
+```
+
+직접 복사하려면:
+
 ```bash
-git clone git@github.com:bulmandu/dear-kindergartner.git
-cp -R dear-kindergartner ~/.claude/skills/dear-kindergartner
+git clone git@github.com:bulmandu/bulmandu-skills.git
+cp -R bulmandu-skills/skills/dear-kindergartner ~/.claude/skills/
 ```
 
 `~/.claude/skills/` 안에 있어야 Claude Code가 찾는다.
