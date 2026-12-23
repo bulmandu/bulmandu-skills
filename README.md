@@ -18,6 +18,7 @@ Claude Code에서 마켓플레이스를 한 번 등록하고, 원하는 플러�
 | [dear-kindergartner](plugins/dear-kindergartner/skills/dear-kindergartner) | 스킬 | 시스템을 처음 보는 사람에게 설명하듯 답한다. |
 | [ste100-writing](plugins/ste100-writing/skills/ste100-writing) | 스킬 | 남겨둘 문서(Confluence, README, PR 설명 등)를 ASD-STE100 원칙으로 쓴다. |
 | [ste100-confluence](plugins/ste100-confluence) | 훅 | Confluence 페이지를 쓰기 전에 `ste100-writing` 스킬을 반드시 로드하게 한다. **`ste100-writing`과 함께 설치한다.** |
+| [dune-desert](plugins/dune-desert) | 화면 | 컨텍스트가 찰수록 화면에 모래사막이 차오른다. **설치 방법이 달라 폴더의 README를 따른다.** |
 
 `ste100-writing`만 설치하면 Claude가 상황을 보고 스킬을 고른다.
 `ste100-confluence`도 함께 설치하면 Confluence에 쓸 때는 이 스킬이 항상 적용된다.

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Runs Claude Code with the desert spread over the whole window.
+
+Sits between the terminal and Claude Code, passes both directions through as they
+are, and slips a see-through picture in where Claude Code's output is at rest.
+"""
+import base64, fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, tty
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+FPS = 15
+# two pictures taking turns, so that one is always up; each is cut in strips, at +10 each
+IDS = (777001, 777002)
+TOP = 3
+MOST_BYTES = 2_000_000  # Orca reads at most 2 MiB of a file at a time
+DROP = lambda i: b''.join(b'\x1b_Ga=d,d=I,q=2,i=%d\x1b\\' % (i + n) for n in range(0, 100, 10))
+GONE = DROP(IDS[0]) + DROP(IDS[1])
+ACK = re.compile(rb'\x1b_Gi=7770\d[12](?:,p=\d+)?;([^\x1b]*)\x1b\\')
+PARTIAL_ACK = re.compile(rb'\x1b_G[^\x1b]*\x1b?$')
+TOKEN = re.compile(
+    rb'[^\x1b]+'
+    rb'|\x1b\[[0-?]*[ -/]*[@-~]'
+    rb'|\x1b[\]PX^_].*?(?:\x07|\x1b\\)'
+    rb'|\x1b[ -/]*(?![\[\]PX^_])[0-~]',
+    re.S,
+)
+REGION = re.compile(rb'\x1b\[([0-9;]*)r')
+
+
+class Screen:
+    """Knows whether Claude Code's output is at a point where a picture can go in."""
+
+    def __init__(self):
+        self.rest = b''
+        self.full = self.sync = self.saved = self.region = False
+        self.text_cut = False
+
+    def feed(self, data):
+        self.rest += data
+        at = 0
+        while at < len(self.rest):
+            m = TOKEN.match(self.rest, at)
+            if not m:
+                break
+            t = m.group()
+            at = m.end()
+            if t[:1] != b'\x1b':
+                self.text_cut = cut_utf8(t)
+                continue
+            self.text_cut = False
+            if t in (b'\x1b[?1049h', b'\x1b[?1049l'):
+                self.full = t.endswith(b'h')
+            elif t in (b'\x1b[?2026h', b'\x1b[?2026l'):
+                self.sync = t.endswith(b'h')
+            elif t in (b'\x1b7', b'\x1b8'):
+                self.saved = t == b'\x1b7'
+            elif REGION.fullmatch(t):
+                self.region = REGION.fullmatch(t).group(1) not in (b'', b';')
+        self.rest = self.rest[at:]
+
+    @property
+    def is_clear(self):
+        return self.full and not (self.rest or self.sync or self.saved or self.region or self.text_cut)
+
+
+def cut_utf8(text):
+    """True when the text ends inside a multi-byte character."""
+    for back in range(1, min(4, len(text)) + 1):
+        b = text[-back]
+        if b & 0xC0 == 0x80:
+            continue
+        need = 4 if b >= 0xF0 else 3 if b >= 0xE0 else 2 if b >= 0xC0 else 1
+        return need > back
+    return False
+
+
+def put(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def draw(name, width, height, columns, rows, new, old, most_bytes=MOST_BYTES):
+    """The escape codes that swap the picture. A picture reaching the last row would
+    scroll the screen, except outside the scroll region: so the top rows go apart from
+    the rest, each with the region set elsewhere. Only the last strip is acknowledged."""
+    path = base64.b64encode(name)
+    line = width * 4 * (height // rows)  # bytes in one row of text
+    most = max(1, most_bytes // line)
+    starts = [0, *range(TOP, rows, most)]
+    out = [b'\x1b[?2026h\x1b7']
+    for n, (at, end) in enumerate(zip(starts, [*starts[1:], rows])):
+        out.append(b'\x1b[%d;%dr\x1b[%d;1H' % (*((1, 2) if n else (TOP + 2, TOP + 3)), at + 1))
+        out.append(b'\x1b_Ga=T,f=32,t=f,s=%d,v=%d,O=%d,S=%d,c=%d,r=%d,C=1,z=1,q=%d,i=%d;%s\x1b\\' % (
+            width, height // rows * (end - at), line * at, line * (end - at),
+            columns, end - at, end < rows, new + 10 * n, path))
+    return b''.join((*out, DROP(old), b'\x1b[r\x1b8\x1b[?2026l'))
+
+
+def main():
+    folder = tempfile.mkdtemp(prefix='dune-stage-', dir='/tmp')
+    size = lambda: fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
+    env = dict(os.environ, DUNE_STAGE=folder)
+    command = ['claude', '--plugin-dir', os.path.dirname(HERE), *sys.argv[1:]]
+    if os.environ.get('DUNE_COMMAND'):
+        command = json.loads(os.environ['DUNE_COMMAND'])
+    start = size()
+    pid, child = pty.fork()
+    if pid == 0:
+        fcntl.ioctl(0, termios.TIOCSWINSZ, start)
+        os.execvpe(command[0], command, env)
+    painter = subprocess.Popen(
+        ['node', os.path.join(HERE, 'stage.mjs'), folder],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=open(os.path.join(folder, 'error.log'), 'wb'), start_new_session=True,
+    )
+    before = termios.tcgetattr(0)
+    tty.setraw(0)
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGWINCH, lambda *_: None)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda n, _: os.kill(pid, n))
+
+    screen = Screen()
+    keys = b''
+    answer = b''
+    picture = None  # waiting for a clear point
+    asked = shown = False
+    sent_at = asked_at = quiet_at = 0.0
+    waiting = False  # for the terminal to say it drew the last one
+    refused = 0
+    most_bytes = MOST_BYTES
+    turn = 0
+    status = 0
+    fds = [0, child, painter.stdout.fileno(), wake_r]
+
+    try:
+        while True:
+            now = time.monotonic()
+            if painter and not asked and not picture and screen.full:
+                # a hidden tab does not answer: then try only now and then
+                due = sent_at + (2 if waiting or refused >= 10 else 1 / FPS if shown or not sent_at else 0.5)
+                if now >= due:
+                    rows, columns = struct.unpack('HHHH', size())[:2]
+                    if rows < TOP * 2 or columns < 20:
+                        sent_at = now
+                        continue
+                    try:
+                        painter.stdin.write(b'%d %d\n' % (columns, rows))
+                        painter.stdin.flush()
+                        asked, asked_at, asked_size = True, now, (columns, rows)
+                    except OSError:
+                        sent_at = now + 3600
+            if picture and screen.is_clear and (now - quiet_at > 0.004 or now - asked_at > 0.15):
+                name, width, height, columns, rows = picture
+                old, turn = IDS[turn], 1 - turn
+                put(1, draw(name, width, height, columns, rows, IDS[turn], old, most_bytes))
+                picture, shown, waiting, sent_at = None, True, True, now
+
+            timeout = 0.004 if picture else 1 / FPS / 3
+            ready = select.select(fds, [], [], timeout)[0]
+            if wake_r in ready:
+                os.read(wake_r, 4096)
+                fcntl.ioctl(child, termios.TIOCSWINSZ, size())
+                done, code = os.waitpid(pid, os.WNOHANG | os.WUNTRACED) if pid else (0, 0)
+                if done and os.WIFSTOPPED(code):
+                    # Claude Code was suspended: step aside with it
+                    termios.tcsetattr(0, termios.TCSADRAIN, before)
+                    os.kill(os.getpid(), signal.SIGSTOP)
+                    tty.setraw(0)
+                    os.kill(pid, signal.SIGCONT)
+                elif done:
+                    status = code
+                    pid = 0
+            if child in ready:
+                try:
+                    data = os.read(child, 65536)
+                except OSError:
+                    data = b''
+                if not data:
+                    break
+                put(1, data)
+                screen.feed(data)
+                quiet_at = time.monotonic()
+            if 0 in ready:
+                data = os.read(0, 65536)
+                if not data:
+                    break
+                keys += data
+                for m in ACK.finditer(keys):
+                    waiting = False
+                    refused = 0 if m.group(1) == b'OK' else refused + 1
+                    if 0 < refused <= 10:
+                        with open(os.path.join(folder, 'error.log'), 'ab') as log:
+                            log.write(b'refused at %d bytes: %s\n' % (most_bytes, m.group(1)))
+                        # perhaps this terminal reads less at a time
+                        most_bytes = max(500_000, most_bytes // 2)
+                keys = ACK.sub(b'', keys)
+                held = PARTIAL_ACK.search(keys)
+                cut = held.start() if held else len(keys)
+                put(child, keys[:cut])
+                keys = keys[cut:]
+            if painter and painter.stdout.fileno() in ready:
+                data = os.read(painter.stdout.fileno(), 4096)
+                if not data:
+                    fds.remove(painter.stdout.fileno())
+                    painter = None
+                    continue
+                answer += data
+                if not answer.endswith(b'\n'):
+                    continue
+                words = answer.split()
+                answer = b''
+                asked = False
+                if words == [b'off']:
+                    sent_at = time.monotonic()
+                    if shown and screen.is_clear:
+                        put(1, GONE)
+                        shown = False
+                else:
+                    rows, columns = struct.unpack('HHHH', size())[:2]
+                    if (columns, rows) == asked_size:
+                        picture = (words[0], int(words[1]), int(words[2]), columns, rows)
+    finally:
+        try:
+            if shown:
+                put(1, GONE)
+            termios.tcsetattr(0, termios.TCSADRAIN, before)
+        except (OSError, termios.error):
+            pass  # the window is gone
+        os.close(child)  # hangs up on Claude Code if it is still there
+        if painter:
+            painter.kill()
+        shutil.rmtree(folder, ignore_errors=True)
+    if pid:
+        status = os.waitpid(pid, 0)[1]
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+
+
+sys.exit(main())
