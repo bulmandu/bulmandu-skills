@@ -31,7 +31,7 @@
     {
       "name": "dune-desert",
       "description": "컨텍스트가 찰수록 화면에 모래사막이 차오르고 모래벌레가 솟는다. 전체화면은 README의 dune 명령으로 켠다.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "source": "./plugins/dune-desert",
       "strict": false
     }

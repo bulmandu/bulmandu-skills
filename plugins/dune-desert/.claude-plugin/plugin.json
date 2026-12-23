@@ -1,5 +1,5 @@
 {
   "name": "dune-desert",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A dune desert with sandworms that fills the terminal as the context window fills"
 }

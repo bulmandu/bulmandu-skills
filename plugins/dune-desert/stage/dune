@@ -24,6 +24,8 @@ TOKEN = re.compile(
     re.S,
 )
 REGION = re.compile(rb'\x1b\[([0-9;]*)r')
+SYNC_END = b'\x1b[?2026l'
+PARTIAL_END = re.compile(rb'\x1b(?:\[(?:\?(?:2(?:0(?:26?)?)?)?)?)?$')
 
 
 class Screen:
@@ -58,8 +60,12 @@ class Screen:
         self.rest = self.rest[at:]
 
     @property
+    def is_free(self):
+        return self.full and not (self.rest or self.saved or self.region or self.text_cut)
+
+    @property
     def is_clear(self):
-        return self.full and not (self.rest or self.sync or self.saved or self.region or self.text_cut)
+        return self.is_free and not self.sync
 
 
 def cut_utf8(text):
@@ -78,21 +84,26 @@ def put(fd, data):
         data = data[os.write(fd, data):]
 
 
-def draw(name, width, height, columns, rows, new, old, most_bytes=MOST_BYTES):
-    """The escape codes that swap the picture. A picture reaching the last row would
-    scroll the screen, except outside the scroll region: so the top rows go apart from
-    the rest, each with the region set elsewhere. Only the last strip is acknowledged."""
+def place(name, width, height, columns, rows, new, most_bytes, is_sent=False):
+    """The escape codes that put the picture up, or up again once it was sent. A picture
+    reaching the last row would scroll the screen, except outside the scroll region: so the
+    top rows go apart from the rest, each with the region set elsewhere. Only the last strip
+    is acknowledged."""
     path = base64.b64encode(name)
     line = width * 4 * (height // rows)  # bytes in one row of text
     most = max(1, most_bytes // line)
     starts = [0, *range(TOP, rows, most)]
-    out = [b'\x1b[?2026h\x1b7']
+    out = [b'\x1b7']
     for n, (at, end) in enumerate(zip(starts, [*starts[1:], rows])):
         out.append(b'\x1b[%d;%dr\x1b[%d;1H' % (*((1, 2) if n else (TOP + 2, TOP + 3)), at + 1))
-        out.append(b'\x1b_Ga=T,f=32,t=f,s=%d,v=%d,O=%d,S=%d,c=%d,r=%d,C=1,z=1,q=%d,i=%d;%s\x1b\\' % (
-            width, height // rows * (end - at), line * at, line * (end - at),
-            columns, end - at, end < rows, new + 10 * n, path))
-    return b''.join((*out, DROP(old), b'\x1b[r\x1b8\x1b[?2026l'))
+        where = b'c=%d,r=%d,C=1,z=1,i=%d' % (columns, end - at, new + 10 * n)
+        if is_sent:
+            out.append(b'\x1b_Ga=p,q=2,%s\x1b\\' % where)
+        else:
+            out.append(b'\x1b_Ga=T,f=32,t=f,s=%d,v=%d,O=%d,S=%d,q=%d,%s;%s\x1b\\' % (
+                width, height // rows * (end - at), line * at, line * (end - at),
+                end < rows, where, path))
+    return b''.join((*out, b'\x1b[r\x1b8'))
 
 
 def is_on(folder):
@@ -141,6 +152,8 @@ def main():
     keys = b''
     answer = b''
     picture = None  # waiting for a clear point
+    again = b''  # puts the picture on screen up again
+    held = b''
     asked = shown = False
     sent_at = asked_at = quiet_at = 0.0
     waiting = False  # for the terminal to say it drew the last one
@@ -176,7 +189,9 @@ def main():
             if picture and screen.is_clear and (now - quiet_at > 0.004 or now - asked_at > 0.15):
                 name, width, height, columns, rows = picture
                 old, turn = IDS[turn], 1 - turn
-                put(1, draw(name, width, height, columns, rows, IDS[turn], old, most_bytes))
+                shape = (name, width, height, columns, rows, IDS[turn], most_bytes)
+                put(1, b'\x1b[?2026h' + place(*shape) + DROP(old) + SYNC_END)
+                again = place(*shape, is_sent=True)
                 picture, shown, waiting, sent_at = None, True, True, now
 
             timeout = 0.004 if picture else 1 / FPS / 3
@@ -184,6 +199,7 @@ def main():
             if wake_r in ready:
                 os.read(wake_r, 4096)
                 fcntl.ioctl(child, termios.TIOCSWINSZ, size())
+                again = b''
                 done, code = os.waitpid(pid, os.WNOHANG | os.WUNTRACED) if pid else (0, 0)
                 if done and os.WIFSTOPPED(code):
                     # Claude Code was suspended: step aside with it
@@ -201,6 +217,15 @@ def main():
                     data = b''
                 if not data:
                     break
+                # writing text takes the picture out of its cells: put it back in the same
+                # update, or they show bare until the next picture
+                *updates, data = (held + data).split(SYNC_END)
+                for update in updates:
+                    screen.feed(update)
+                    put(1, update + (again if screen.is_free else b'') + SYNC_END)
+                    screen.feed(SYNC_END)
+                cut = PARTIAL_END.search(data)
+                data, held = (data[:cut.start()], cut.group()) if cut else (data, b'')
                 put(1, data)
                 screen.feed(data)
                 quiet_at = time.monotonic()
@@ -218,8 +243,8 @@ def main():
                         # perhaps this terminal reads less at a time
                         most_bytes = max(500_000, most_bytes // 2)
                 keys = ACK.sub(b'', keys)
-                held = PARTIAL_ACK.search(keys)
-                cut = held.start() if held else len(keys)
+                part = PARTIAL_ACK.search(keys)
+                cut = part.start() if part else len(keys)
                 put(child, keys[:cut])
                 keys = keys[cut:]
             if painter and painter.stdout.fileno() in ready:
@@ -238,7 +263,7 @@ def main():
                     sent_at = time.monotonic()
                     if shown and screen.is_clear:
                         put(1, GONE)
-                        shown = False
+                        shown, again = False, b''
                 else:
                     rows, columns = struct.unpack('HHHH', size())[:2]
                     if (columns, rows) == asked_size:
