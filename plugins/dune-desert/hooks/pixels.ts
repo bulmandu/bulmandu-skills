@@ -1,6 +1,6 @@
 // Real-pixel desert. The land is painted once per width and lens, a slice at a
 // time, and only slides as the level moves; each frame copies the still picture
-// and adds what moves (blown sand, the worm, a walker, storms).
+// and adds what moves (blown sand, the worm, two walkers, storms).
 
 // the mod runtime looks up the global Math slowly, and painting calls it millions of times
 const M = {
@@ -97,7 +97,8 @@ export type Panorama = {
   crests: number[]
   grains: Grain[]
   worm: Worm | null
-  walker: Walker | null
+  // Chani leads, Paul follows
+  walkers: Walker[]
   nextWorm: number
   time: number
   storm: number
@@ -470,7 +471,7 @@ export function createPanorama(): Panorama {
     crests: [],
     grains: [],
     worm: null,
-    walker: null,
+    walkers: [],
     nextWorm: 6,
     time: 0,
     storm: 0,
@@ -825,17 +826,29 @@ function limb(ax: number, ay: number, bx: number, by: number, ra: number, rb: nu
 
 const WALK_Z = 105
 const BODY = 7
+const GAP = BODY * 1.3
 
 // The sandwalk: drags, sweeps, slips back and stops in no order, so that no beat
-// reaches a worm. While one is near, the walker does not take another step.
+// reaches a worm. While one is near, nobody takes another step.
 // Distances run forward, which on screen is leftward, into the wind.
 function sandwalk(p: Panorama, dt: number) {
   const edge = ((p.w / 2) * WALK_Z) / p.focal + BODY
-  if (!p.walker || p.walker.x > edge) {
-    const x = p.walker ? -edge : -edge * 0.45
-    p.walker = { x, low: 0.05, feet: [x - 0.6, x + 0.6], foot: 0, from: x - 0.6, to: x - 0.6, kind: 'stop', t: 0, span: 0.5, marks: [] }
+  const last = p.walkers[1]
+  if (!last || last.x > edge) {
+    const start = last ? -edge : -edge * 0.35
+    p.walkers = [start, start - GAP].map(x => (
+      { x, low: 0.05, feet: [x - 0.6, x + 0.6], foot: 0, from: x - 0.6, to: x - 0.6, kind: 'stop', t: 0, span: 0.5, marks: [] }
+    ))
   }
-  const it = p.walker
+  // each in their own time, but never far apart: the one behind keeps a distance,
+  // the one ahead waits
+  const [chani, paul] = p.walkers as [Walker, Walker]
+  const apart = chani.x - paul.x
+  move(p, chani, dt, chani.x + (GAP * 1.35 - apart))
+  move(p, paul, dt, paul.x + (apart - GAP * 0.85))
+}
+
+function move(p: Panorama, it: Walker, dt: number, limit: number) {
   it.t += dt
   if (it.t >= it.span && !p.worm) {
     if (it.kind !== 'stop') it.marks.push({ x: it.to, from: it.kind === 'step' ? it.to : it.from, arc: it.kind === 'sweep' ? 1 : 0, age: 0 })
@@ -844,7 +857,7 @@ function sandwalk(p: Panorama, dt: number) {
     const own = it.feet[it.foot]!
     const other = it.feet[it.foot ? 0 : 1]!
     // never two stops in a row, or it looks stuck
-    const roll = it.kind === 'stop' ? 0.2 + M.random() * 0.8 : M.random()
+    const roll = it.x > limit ? 0 : it.kind === 'stop' ? 0.2 + M.random() * 0.8 : M.random()
     const some = M.random()
     it.kind = roll < 0.2 ? 'stop' : roll < 0.45 ? 'drag' : roll < 0.72 ? 'sweep' : roll < 0.84 ? 'back' : 'step'
     it.t = 0
@@ -861,37 +874,63 @@ function sandwalk(p: Panorama, dt: number) {
   it.low += (low - it.low) * M.min(1, dt * 3)
   for (const mark of it.marks) mark.age += dt
   while (it.marks.length && it.marks[0]!.age > 24) it.marks.shift()
-
-  return it
 }
 
-function walker(p: Panorama, dt: number) {
-  const it = sandwalk(p, dt)
-  const z = WALK_Z
-  const place = (x: number) => project(p, -x, ground(-x, z), z)
-  const at = place(it.x)
-  const tall = at.k * BODY
-  if (tall < 6) return
-  const near = z - 2
-  const dark: Rgb = [34, 20, 24]
-  const on = (x: number, y: number): Point => [at.x - x * tall, at.y - y * tall]
-  const part = (points: Point[], lit: Rgb, shade: Rgb, folds = 0) =>
-    shape(p, points.map(([x, y]) => on(x, y)), lit, shade, near, folds)
+type Look = {
+  size: number
+  cloak: Rgb
+  robe: Rgb
+  sash: Rgb
+  hair: Rgb
+  skin: Rgb
+}
+const CHANI: Look = {
+  size: 0.97, cloak: [206, 164, 124], robe: [146, 126, 112], sash: [52, 104, 156], hair: [74, 44, 36], skin: [204, 144, 106],
+}
+const PAUL: Look = {
+  size: 1.04, cloak: [82, 62, 58], robe: [112, 88, 78], sash: [46, 32, 32], hair: [44, 30, 32], skin: [226, 172, 136],
+}
+const DARK: Rgb = [34, 20, 24]
 
+function walkers(p: Panorama, dt: number) {
+  sandwalk(p, dt)
+  if (project(p, 0, ground(0, WALK_Z), WALK_Z).k * BODY < 6) return
+  for (const it of p.walkers) trail(p, it)
+  figure(p, dt, p.walkers[1]!, PAUL)
+  figure(p, dt, p.walkers[0]!, CHANI)
+}
+
+const place = (p: Panorama, x: number) => project(p, -x, ground(-x, WALK_Z), WALK_Z)
+
+function trail(p: Panorama, it: Walker) {
+  const near = WALK_Z - 2
+  const at = place(p, it.x)
+  const tall = at.k * BODY
   // the uneven trail left behind
   for (const mark of it.marks) {
     const n = mark.from === mark.x ? 1 : 7
     for (let i = 0; i < n; i++) {
       const u = n > 1 ? i / (n - 1) : 1
       const x = mark.from + (mark.x - mark.from) * u
-      const dot = place(x)
+      const dot = place(p, x)
       const dip = mark.arc * M.sin(u * M.PI) * tall * 0.07
-      spot(p, dot.x, dot.y + dip, tall * 0.035, 2, dark, 0.34 * (1 - mark.age / 24), near)
+      spot(p, dot.x, dot.y + dip, tall * 0.035, 2, DARK, 0.34 * (1 - mark.age / 24), near)
     }
   }
   // shadow thrown away from the low sun
   for (let i = 0; i < 12; i++)
-    spot(p, at.x + (i * 0.13 + 0.05) * tall, at.y + i * tall * 0.004, tall * (0.075 - i * 0.003), 2.2, dark, 0.42 - i * 0.02, near)
+    spot(p, at.x + (i * 0.13 + 0.05) * tall, at.y + i * tall * 0.004, tall * (0.075 - i * 0.003), 2.2, DARK, 0.42 - i * 0.02, near)
+}
+
+function figure(p: Panorama, dt: number, it: Walker, look: Look) {
+  const at = place(p, it.x)
+  const tall = at.k * BODY * look.size
+  const near = WALK_Z - 2
+  const dark = DARK
+  const on = (x: number, y: number): Point => [at.x - x * tall, at.y - y * tall]
+  const part = (points: Point[], lit: Rgb, shade: Rgb, folds = 0) =>
+    shape(p, points.map(([x, y]) => on(x, y)), lit, shade, near, folds)
+  const dim = (c: Rgb, by = 0.36): Rgb => [c[0] * by + 8, c[1] * by + 4, c[2] * by + 6]
 
   const u = clamp(it.t / it.span)
   const isMoving = it.t < it.span && it.kind !== 'stop'
@@ -901,19 +940,22 @@ function walker(p: Panorama, dt: number) {
   const wind = 0.75 + 0.5 * noise(p.time * 0.9, 3)
   const flap = (s: number) => (noise(p.time * 1.7 - s * 2.4, s * 2) - 0.5) * 0.13 * s
 
-  // the cloak behind, pulled out by the wind
+  const isChani = look === CHANI
+  // the cloak behind, pulled out by the wind; hers is a short wrap of gauze
+  const [fly, fall] = isChani ? [0.3, 0.33] : [0.36, 0.13]
   const cloak: Point[] = [[lean + 0.06, chest + 0.03], [lean - 0.06, chest + 0.02]]
   for (let i = 1; i <= 7; i++) {
     const s = i / 7
-    cloak.push([lean * (1 - s) - 0.07 - 0.36 * wind * s ** 1.5 + flap(s), chest * (1 - s) + (0.13 + 0.1 * wind) * s + flap(s + 0.4) * 0.7])
+    cloak.push([lean * (1 - s) - 0.07 - fly * wind * s ** 1.5 + flap(s), chest * (1 - s) + (fall + 0.1 * wind) * s + flap(s + 0.4) * 0.7])
   }
-  cloak.push([-0.27 * wind + flap(1.1), 0.12 + 0.03 * wind], [-0.12 + flap(0.9) * 0.5, 0.1], [0.02, 0.15], [0.06, 0.45 - it.low * 0.8])
-  part(cloak, [132, 86, 62], [48, 28, 31], 1)
+  if (isChani) cloak.push([-0.17 * wind + flap(1.1), 0.3 + 0.03 * wind], [-0.07 + flap(0.9) * 0.5, 0.36], [0, chest - 0.16])
+  else cloak.push([-0.27 * wind + flap(1.1), 0.12 + 0.03 * wind], [-0.12 + flap(0.9) * 0.5, 0.1], [0.02, 0.15], [0.06, 0.45 - it.low * 0.8])
+  part(cloak, look.cloak, dim(look.cloak), 1)
 
   // legs in the stillsuit, bent at the knee
   for (const foot of [1, 0] as const) {
     const swing = isMoving && it.foot === foot ? M.sin(u * M.PI) : 0
-    const spotAt = place(it.feet[foot]!)
+    const spotAt = place(p, it.feet[foot]!)
     const lift = it.kind === 'step' ? swing * 0.07 : 0
     const out = it.kind === 'sweep' ? swing * 0.07 : 0
     const fx = (at.x - spotAt.x) / tall
@@ -922,7 +964,7 @@ function walker(p: Panorama, dt: number) {
     const bend = M.sqrt(M.max(0, 0.25 ** 2 - (reach / 2) ** 2))
     const kx = (hip[0] + fx) / 2 + ((hip[1] - fy) / reach) * bend
     const ky = (hip[1] + fy) / 2 + ((fx - hip[0]) / reach) * bend
-    const suit: Rgb = foot ? [58, 40, 40] : [92, 66, 58]
+    const suit: Rgb = isChani ? (foot ? [80, 68, 62] : [130, 112, 100]) : foot ? [58, 40, 40] : [92, 66, 58]
     part(limb(hip[0], hip[1], kx, ky, 0.055, 0.042), suit, dark)
     part(limb(kx, ky, fx, fy, 0.042, 0.03), suit, dark)
     part(limb(fx - 0.015, fy - 0.008, fx + 0.06, fy - 0.014, 0.027, 0.017), [74, 50, 42], dark)
@@ -937,39 +979,99 @@ function walker(p: Panorama, dt: number) {
   // robe, sash and arms
   const sway = clamp((it.feet[1]! - it.feet[0]!) / BODY, -0.3, 0.3)
   const hem = 0.27 - it.low * 0.45
-  part(
-    [
-      [lean - 0.085, chest - 0.02], [lean - 0.03, chest + 0.035], [lean + 0.045, chest + 0.03], [lean + 0.09, chest - 0.03],
-      [0.07, hip[1] + 0.06], [0.105 + sway * 0.3, hem + 0.05], [0.085 + sway * 0.3, hem - 0.01], [0.03, hem + 0.045],
-      [-0.03, hem - 0.02], [-0.13 + flap(0.8), hem - 0.045], [-0.12 + flap(0.5), hem + 0.05], [-0.075, hip[1] + 0.06],
-    ],
-    [186, 134, 92], [62, 38, 36], 0.8,
-  )
-  part(limb(-0.07, hip[1] + 0.05, 0.072, hip[1] + 0.045, 0.014, 0.014), [70, 40, 34], dark)
+  if (isChani) {
+    // a grey stillsuit, close to the body, with its ribs and tubes
+    part(
+      [
+        [lean - 0.07, chest - 0.01], [lean - 0.02, chest + 0.035], [lean + 0.04, chest + 0.025], [lean + 0.072, chest - 0.05], [lean + 0.058, chest - 0.12],
+        [0.052, hip[1] + 0.1], [0.07, hip[1] + 0.02], [0.06, hip[1] - 0.06], [-0.05, hip[1] - 0.06], [-0.075, hip[1] + 0.02], [-0.04, hip[1] + 0.1], [lean - 0.075, chest - 0.1],
+      ],
+      look.robe, dim(look.robe), 0.5,
+    )
+    for (let i = 0; i < 4; i++) {
+      const s = 0.2 + i * 0.2
+      const [x, y] = [lean * (1 - s), chest * (1 - s) + hip[1] * s]
+      part(limb(x - 0.045, y - 0.012, x + 0.05, y, 0.0065, 0.0065), dim(look.robe, 0.55), dim(look.robe))
+    }
+  } else {
+    part(
+      [
+        [lean - 0.085, chest - 0.02], [lean - 0.03, chest + 0.035], [lean + 0.045, chest + 0.03], [lean + 0.09, chest - 0.03],
+        [0.07, hip[1] + 0.06], [0.105 + sway * 0.3, hem + 0.05], [0.085 + sway * 0.3, hem - 0.01], [0.03, hem + 0.045],
+        [-0.03, hem - 0.02], [-0.13 + flap(0.8), hem - 0.045], [-0.12 + flap(0.5), hem + 0.05], [-0.075, hip[1] + 0.06],
+      ],
+      look.robe, dim(look.robe), 0.8,
+    )
+    part(limb(-0.07, hip[1] + 0.05, 0.072, hip[1] + 0.045, 0.014, 0.014), look.sash, dim(look.sash))
+  }
   const hand: Point = [lean + 0.1 + sway * 0.45, hip[1] + 0.06 + M.abs(sway) * 0.25]
   const elbow: Point = [lean - 0.035 + sway * 0.25, chest - 0.17]
-  part(limb(lean - 0.02, chest - 0.03, elbow[0], elbow[1], 0.042, 0.034), [170, 120, 82], [58, 36, 34])
-  part(limb(elbow[0], elbow[1], hand[0], hand[1], 0.034, 0.022), [150, 104, 74], [50, 32, 32])
+  part(limb(lean - 0.02, chest - 0.03, elbow[0], elbow[1], 0.042, 0.034), dim(look.robe, 0.88), dim(look.robe))
+  part(limb(elbow[0], elbow[1], hand[0], hand[1], 0.034, 0.022), dim(look.robe, 0.76), dim(look.robe))
 
-  // hood, with the face in its shadow and the eyes of Ibad
-  const [hx, hy] = [lean + 0.02, chest + 0.095]
+  // hoods down: her long hair and his short curls tell them apart from far away
+  const [hx, hy] = [lean + 0.022, chest + 0.1]
+  // a lock of hair or cloth, from (x, y) back along the wind
+  const lock = (x: number, y: number, long: number, thick: number, drop: number, c: Rgb) => {
+    const top: Point[] = []
+    for (let i = 0; i <= 6; i++) {
+      const s = i / 6
+      top.push([x - long * wind * s, y - drop * s ** 1.4 + flap(s) * 0.8])
+    }
+    part([...top, ...top.map(([a, b], i): Point => [a, b - thick * (1 - (i / 6) ** 2 * 0.85)]).reverse()], c, dim(c, 0.45))
+  }
+  if (isChani) {
+    lock(hx - 0.02, hy + 0.06, 0.3, 0.12, 0.13, look.hair)
+    lock(hx - 0.02, hy + 0.01, 0.25, 0.11, 0.17, dim(look.hair, 0.85))
+  }
+  part(limb(lean + 0.005, chest + 0.01, hx, hy - 0.04, 0.034, 0.03), look.skin, dim(look.skin, 0.5))
+  // cloth round the neck: his hood, her gauze lying over the shoulders
+  if (isChani)
+    part(
+      [
+        [lean - 0.1, chest - 0.05], [lean - 0.095, chest + 0.03], [lean - 0.05, chest + 0.068], [lean + 0.01, chest + 0.05], [lean + 0.06, chest + 0.045],
+        [lean + 0.088, chest], [lean + 0.06, chest - 0.055], [lean + 0.01, chest - 0.03], [lean - 0.05, chest - 0.085],
+      ],
+      look.cloak, dim(look.cloak, 0.5), 1,
+    )
+  else
+    part(
+      [[lean - 0.1, chest + 0.015], [lean - 0.07, chest + 0.065], [lean - 0.01, chest + 0.05], [lean + 0.055, chest + 0.045], [lean + 0.075, chest + 0.005], [lean, chest - 0.02]],
+      dim(look.robe, 0.92), dim(look.robe),
+    )
+  const jaw = isChani ? 0 : 0.008
   part(
     [
-      [hx - 0.095, hy - 0.09], [hx - 0.088, hy], [hx - 0.066, hy + 0.062], [hx - 0.015, hy + 0.092], [hx + 0.04, hy + 0.075],
-      [hx + 0.074, hy + 0.03], [hx + 0.068, hy - 0.03], [hx + 0.055, hy - 0.075], [hx + 0.08, hy - 0.115], [hx - 0.02, hy - 0.13],
+      [hx - 0.045, hy - 0.035], [hx - 0.05, hy + 0.03], [hx, hy + 0.066], [hx + 0.043, hy + 0.05], [hx + 0.05, hy + 0.014],
+      [hx + 0.066, hy - 0.01], [hx + 0.051, hy - 0.02], [hx + 0.05 + jaw, hy - 0.05 - jaw], [hx + 0.02, hy - 0.062 - jaw],
     ],
-    [204, 150, 104], [74, 46, 42], 0.5,
+    look.skin, dim(look.skin, 0.5),
   )
-  part(
-    [[hx + 0.012, hy + 0.035], [hx + 0.045, hy + 0.046], [hx + 0.07, hy + 0.02], [hx + 0.066, hy - 0.025], [hx + 0.02, hy - 0.03]],
-    dark, dark,
-  )
-  const eye = on(hx + 0.046, hy + 0.012)
-  spot(p, eye[0], eye[1], M.max(1.1, tall * 0.019), 1.3, [70, 170, 255], 1, near)
-  // the loose end of the scarf
-  const tail: Point[] = []
-  for (let i = 0; i <= 5; i++) tail.push([hx - 0.05 - i * 0.055 * wind, hy - 0.07 + flap(i / 4) * 0.9 - i * 0.006])
-  part([...tail, ...tail.map(([x, y], i): Point => [x, y - 0.045 + i * 0.005]).reverse()], [158, 78, 50], [92, 42, 34])
+  if (isChani) {
+    part(
+      [[hx - 0.05, hy - 0.05], [hx - 0.075, hy], [hx - 0.066, hy + 0.055], [hx - 0.02, hy + 0.088], [hx + 0.03, hy + 0.078], [hx + 0.05, hy + 0.045], [hx + 0.01, hy + 0.035], [hx - 0.012, hy - 0.01]],
+      look.hair, dim(look.hair, 0.45),
+    )
+    // her blue scarf, over the top of the head and tied behind, its ends in the wind
+    lock(hx - 0.06, hy + 0.05, 0.2, 0.04, 0.05, look.sash)
+    lock(hx - 0.06, hy + 0.035, 0.15, 0.034, 0.09, dim(look.sash, 0.8))
+    part(
+      [[hx - 0.076, hy + 0.02], [hx - 0.074, hy + 0.066], [hx - 0.03, hy + 0.098], [hx + 0.022, hy + 0.092], [hx + 0.054, hy + 0.058], [hx + 0.046, hy + 0.04], [hx - 0.01, hy + 0.05]],
+      [72, 128, 178], dim(look.sash, 0.6), 0.4,
+    )
+  } else {
+    part(
+      [
+        [hx - 0.04, hy - 0.04], [hx - 0.078, hy - 0.03 + flap(0.6) * 0.3], [hx - 0.066, hy], [hx - 0.094, hy + 0.024 + flap(0.8) * 0.4], [hx - 0.074, hy + 0.045],
+        [hx - 0.082, hy + 0.08 + flap(0.9) * 0.4], [hx - 0.04, hy + 0.082], [hx - 0.018, hy + 0.108], [hx + 0.016, hy + 0.09], [hx + 0.048, hy + 0.094],
+        [hx + 0.05, hy + 0.066], [hx + 0.068, hy + 0.044], [hx + 0.036, hy + 0.036], [hx + 0.004, hy + 0.038], [hx - 0.016, hy + 0.002],
+      ],
+      look.hair, dim(look.hair, 0.45),
+    )
+  }
+  // the eyes of Ibad
+  const eye = on(hx + 0.038, hy + 0.012)
+  spot(p, eye[0], eye[1], M.max(1, tall * 0.016), 1.3, [70, 170, 255], 1, near)
 }
 
 function storm(p: Panorama, t: number) {
@@ -1074,7 +1176,7 @@ export function frame(p: Panorama, dt: number): Uint8ClampedArray {
     }
   } else if (p.time > p.nextWorm) summon(p)
 
-  walker(p, dt)
+  walkers(p, dt)
 
   let kept = 0
   for (const s of p.grains) {
