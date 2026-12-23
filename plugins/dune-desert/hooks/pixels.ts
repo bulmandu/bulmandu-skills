@@ -69,6 +69,20 @@ function paintOrder(w: number) {
 
 export const isPainting = (p: Panorama) => !!p.land && p.land.next < p.land.order.length
 
+type Walker = {
+  x: number
+  low: number
+  // where each foot stands, and the move one of them is making
+  feet: [number, number]
+  foot: 0 | 1
+  from: number
+  to: number
+  kind: 'stop' | 'drag' | 'sweep' | 'back' | 'step'
+  t: number
+  span: number
+  marks: { x: number; from: number; arc: number; age: number }[]
+}
+
 export type Panorama = {
   w: number
   h: number
@@ -83,6 +97,7 @@ export type Panorama = {
   crests: number[]
   grains: Grain[]
   worm: Worm | null
+  walker: Walker | null
   nextWorm: number
   time: number
   storm: number
@@ -455,6 +470,7 @@ export function createPanorama(): Panorama {
     crests: [],
     grains: [],
     worm: null,
+    walker: null,
     nextWorm: 6,
     time: 0,
     storm: 0,
@@ -758,23 +774,202 @@ function drawWorm(p: Panorama, worm: Worm) {
   }
 }
 
-function walker(p: Panorama) {
-  const z = 105
-  const x = (((p.time * 0.7 + 40) % 150) - 75) * 0.9
-  const at = project(p, x, ground(x, z), z)
-  const tall = at.k * 2.3
-  if (tall < 3) return
-  const step = M.sin(p.time * 5)
-  const dark: Rgb = [38, 20, 22]
-  // shadow thrown away from the low sun
-  for (let i = 0; i < 7; i++) spot(p, at.x + i * tall * 0.28, at.y + i * 0.12, tall * 0.11, 2.4, dark, 0.4, z - 2)
-  for (let i = 0; i <= 6; i++) {
-    const k = i / 6
-    spot(p, at.x + step * tall * 0.16 * (1 - k), at.y - tall * 0.42 * k, tall * 0.11, 1, dark, 0.95, z - 2)
-    spot(p, at.x - step * tall * 0.16 * (1 - k), at.y - tall * 0.42 * k, tall * 0.11, 1, dark, 0.95, z - 2)
-    spot(p, at.x, at.y - tall * (0.42 + 0.4 * k), tall * (0.2 - 0.05 * k), 1, dark, 0.95, z - 2)
+type Point = [number, number]
+
+// crisp filled outline, lit from the left like everything under this sun
+function shape(p: Panorama, points: Point[], lit: Rgb, shade: Rgb, z: number, folds = 0) {
+  const xs = points.map(q => q[0])
+  const ys = points.map(q => q[1])
+  const left = M.min(...xs)
+  const wide = M.max(1, M.max(...xs) - left)
+  const top = M.min(...ys)
+  for (let y = M.max(0, M.floor(top)); y <= M.min(p.h - 1, M.ceil(M.max(...ys))); y++)
+    for (let x = M.max(0, M.floor(left)); x <= M.min(p.w - 1, M.ceil(left + wide)); x++) {
+      if (p.depth[y * p.w + x]! < z * 0.96) continue
+      let hits = 0
+      for (let n = 0; n < 9; n++) {
+        const sx = x + ((n % 3) + 0.5) / 3
+        const sy = y + (M.floor(n / 3) + 0.5) / 3
+        let isIn = false
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+          const [ax, ay] = points[i]!
+          const [bx, by] = points[j]!
+          if (ay > sy !== by > sy && sx < ((bx - ax) * (sy - ay)) / (by - ay) + ax) isIn = !isIn
+        }
+        if (isIn) hits++
+      }
+      if (!hits) continue
+      const across = (x + 0.5 - left) / wide
+      const light = clamp(1.05 - across * 1.25 + (noise(across * 7, (y - top) / 14) - 0.5) * folds)
+      const i = (y * p.w + x) * 4
+      for (let c = 0; c < 3; c++)
+        p.out[i + c] = p.out[i + c]! + (shade[c]! + (lit[c]! - shade[c]!) * light - p.out[i + c]!) * (hits / 9)
+    }
+}
+
+// a limb: round at both ends, thinning from ra to rb
+function limb(ax: number, ay: number, bx: number, by: number, ra: number, rb: number) {
+  const turn = M.atan2(by - ay, bx - ax)
+  const points: Point[] = []
+  for (let i = 0; i <= 4; i++) {
+    const a = turn + M.PI * (0.5 + i / 4)
+    points.push([ax + M.cos(a) * ra, ay + M.sin(a) * ra])
   }
-  spot(p, at.x, at.y - tall * 0.95, tall * 0.17, 1, dark, 1, z - 2)
+  for (let i = 0; i <= 4; i++) {
+    const a = turn + M.PI * (i / 4 - 0.5)
+    points.push([bx + M.cos(a) * rb, by + M.sin(a) * rb])
+  }
+
+  return points
+}
+
+const WALK_Z = 105
+const BODY = 7
+
+// The sandwalk: drags, sweeps, slips back and stops in no order, so that no beat
+// reaches a worm. While one is near, the walker does not take another step.
+// Distances run forward, which on screen is leftward, into the wind.
+function sandwalk(p: Panorama, dt: number) {
+  const edge = ((p.w / 2) * WALK_Z) / p.focal + BODY
+  if (!p.walker || p.walker.x > edge) {
+    const x = p.walker ? -edge : -edge * 0.45
+    p.walker = { x, low: 0.05, feet: [x - 0.6, x + 0.6], foot: 0, from: x - 0.6, to: x - 0.6, kind: 'stop', t: 0, span: 0.5, marks: [] }
+  }
+  const it = p.walker
+  it.t += dt
+  if (it.t >= it.span && !p.worm) {
+    if (it.kind !== 'stop') it.marks.push({ x: it.to, from: it.kind === 'step' ? it.to : it.from, arc: it.kind === 'sweep' ? 1 : 0, age: 0 })
+    // now and then the same foot goes again
+    if (M.random() < 0.78) it.foot = it.foot ? 0 : 1
+    const own = it.feet[it.foot]!
+    const other = it.feet[it.foot ? 0 : 1]!
+    // never two stops in a row, or it looks stuck
+    const roll = it.kind === 'stop' ? 0.2 + M.random() * 0.8 : M.random()
+    const some = M.random()
+    it.kind = roll < 0.2 ? 'stop' : roll < 0.45 ? 'drag' : roll < 0.72 ? 'sweep' : roll < 0.84 ? 'back' : 'step'
+    it.t = 0
+    it.from = own
+    if (it.kind === 'stop') [it.to, it.span] = [own, 0.3 + some * 1.3]
+    else if (it.kind === 'drag') [it.to, it.span] = [M.max(own, other + 0.4 + some * 0.9), 0.9 + some * 0.8]
+    else if (it.kind === 'sweep') [it.to, it.span] = [M.max(own, other + 1.1 + some * 1.1), 0.9 + M.random() * 0.7]
+    else if (it.kind === 'back') [it.to, it.span] = [M.max(own - 0.9, other - 2.4), 0.5 + some * 0.4]
+    else [it.to, it.span] = [M.max(own, other + 0.6 + some * 1.5), 0.3 + some * 0.25]
+  }
+  it.feet[it.foot] = it.from + (it.to - it.from) * smooth(it.t / it.span)
+  it.x += ((it.feet[0]! + it.feet[1]!) / 2 - it.x) * M.min(1, dt * 4)
+  const low = p.worm ? 0.2 : it.kind === 'stop' ? 0.05 : it.kind === 'sweep' ? 0.1 : 0.075
+  it.low += (low - it.low) * M.min(1, dt * 3)
+  for (const mark of it.marks) mark.age += dt
+  while (it.marks.length && it.marks[0]!.age > 24) it.marks.shift()
+
+  return it
+}
+
+function walker(p: Panorama, dt: number) {
+  const it = sandwalk(p, dt)
+  const z = WALK_Z
+  const place = (x: number) => project(p, -x, ground(-x, z), z)
+  const at = place(it.x)
+  const tall = at.k * BODY
+  if (tall < 6) return
+  const near = z - 2
+  const dark: Rgb = [34, 20, 24]
+  const on = (x: number, y: number): Point => [at.x - x * tall, at.y - y * tall]
+  const part = (points: Point[], lit: Rgb, shade: Rgb, folds = 0) =>
+    shape(p, points.map(([x, y]) => on(x, y)), lit, shade, near, folds)
+
+  // the uneven trail left behind
+  for (const mark of it.marks) {
+    const n = mark.from === mark.x ? 1 : 7
+    for (let i = 0; i < n; i++) {
+      const u = n > 1 ? i / (n - 1) : 1
+      const x = mark.from + (mark.x - mark.from) * u
+      const dot = place(x)
+      const dip = mark.arc * M.sin(u * M.PI) * tall * 0.07
+      spot(p, dot.x, dot.y + dip, tall * 0.035, 2, dark, 0.34 * (1 - mark.age / 24), near)
+    }
+  }
+  // shadow thrown away from the low sun
+  for (let i = 0; i < 12; i++)
+    spot(p, at.x + (i * 0.13 + 0.05) * tall, at.y + i * tall * 0.004, tall * (0.075 - i * 0.003), 2.2, dark, 0.42 - i * 0.02, near)
+
+  const u = clamp(it.t / it.span)
+  const isMoving = it.t < it.span && it.kind !== 'stop'
+  const hip: Point = [0, 0.47 - it.low]
+  const lean = 0.035 + it.low * 0.55
+  const chest = 0.8 - it.low
+  const wind = 0.75 + 0.5 * noise(p.time * 0.9, 3)
+  const flap = (s: number) => (noise(p.time * 1.7 - s * 2.4, s * 2) - 0.5) * 0.13 * s
+
+  // the cloak behind, pulled out by the wind
+  const cloak: Point[] = [[lean + 0.06, chest + 0.03], [lean - 0.06, chest + 0.02]]
+  for (let i = 1; i <= 7; i++) {
+    const s = i / 7
+    cloak.push([lean * (1 - s) - 0.07 - 0.36 * wind * s ** 1.5 + flap(s), chest * (1 - s) + (0.13 + 0.1 * wind) * s + flap(s + 0.4) * 0.7])
+  }
+  cloak.push([-0.27 * wind + flap(1.1), 0.12 + 0.03 * wind], [-0.12 + flap(0.9) * 0.5, 0.1], [0.02, 0.15], [0.06, 0.45 - it.low * 0.8])
+  part(cloak, [132, 86, 62], [48, 28, 31], 1)
+
+  // legs in the stillsuit, bent at the knee
+  for (const foot of [1, 0] as const) {
+    const swing = isMoving && it.foot === foot ? M.sin(u * M.PI) : 0
+    const spotAt = place(it.feet[foot]!)
+    const lift = it.kind === 'step' ? swing * 0.07 : 0
+    const out = it.kind === 'sweep' ? swing * 0.07 : 0
+    const fx = (at.x - spotAt.x) / tall
+    const fy = (at.y - spotAt.y) / tall + 0.03 + lift - out
+    const reach = M.hypot(fx - hip[0], hip[1] - fy)
+    const bend = M.sqrt(M.max(0, 0.25 ** 2 - (reach / 2) ** 2))
+    const kx = (hip[0] + fx) / 2 + ((hip[1] - fy) / reach) * bend
+    const ky = (hip[1] + fy) / 2 + ((fx - hip[0]) / reach) * bend
+    const suit: Rgb = foot ? [58, 40, 40] : [92, 66, 58]
+    part(limb(hip[0], hip[1], kx, ky, 0.055, 0.042), suit, dark)
+    part(limb(kx, ky, fx, fy, 0.042, 0.03), suit, dark)
+    part(limb(fx - 0.015, fy - 0.008, fx + 0.06, fy - 0.014, 0.027, 0.017), [74, 50, 42], dark)
+    // a dragged foot pushes a little sand along
+    if (swing > 0.3 && it.kind !== 'step' && M.random() < dt * 14)
+      p.grains.push({
+        x: spotAt.x - tall * 0.04, y: spotAt.y + out * tall, vx: tall * 0.15, vy: -tall * 0.12, g: tall * 0.3,
+        r: tall * 0.035, z: near - 2, life: 0.8, max: 0.8, alpha: 0.4, stretch: 1.6,
+      })
+  }
+
+  // robe, sash and arms
+  const sway = clamp((it.feet[1]! - it.feet[0]!) / BODY, -0.3, 0.3)
+  const hem = 0.27 - it.low * 0.45
+  part(
+    [
+      [lean - 0.085, chest - 0.02], [lean - 0.03, chest + 0.035], [lean + 0.045, chest + 0.03], [lean + 0.09, chest - 0.03],
+      [0.07, hip[1] + 0.06], [0.105 + sway * 0.3, hem + 0.05], [0.085 + sway * 0.3, hem - 0.01], [0.03, hem + 0.045],
+      [-0.03, hem - 0.02], [-0.13 + flap(0.8), hem - 0.045], [-0.12 + flap(0.5), hem + 0.05], [-0.075, hip[1] + 0.06],
+    ],
+    [186, 134, 92], [62, 38, 36], 0.8,
+  )
+  part(limb(-0.07, hip[1] + 0.05, 0.072, hip[1] + 0.045, 0.014, 0.014), [70, 40, 34], dark)
+  const hand: Point = [lean + 0.1 + sway * 0.45, hip[1] + 0.06 + M.abs(sway) * 0.25]
+  const elbow: Point = [lean - 0.035 + sway * 0.25, chest - 0.17]
+  part(limb(lean - 0.02, chest - 0.03, elbow[0], elbow[1], 0.042, 0.034), [170, 120, 82], [58, 36, 34])
+  part(limb(elbow[0], elbow[1], hand[0], hand[1], 0.034, 0.022), [150, 104, 74], [50, 32, 32])
+
+  // hood, with the face in its shadow and the eyes of Ibad
+  const [hx, hy] = [lean + 0.02, chest + 0.095]
+  part(
+    [
+      [hx - 0.095, hy - 0.09], [hx - 0.088, hy], [hx - 0.066, hy + 0.062], [hx - 0.015, hy + 0.092], [hx + 0.04, hy + 0.075],
+      [hx + 0.074, hy + 0.03], [hx + 0.068, hy - 0.03], [hx + 0.055, hy - 0.075], [hx + 0.08, hy - 0.115], [hx - 0.02, hy - 0.13],
+    ],
+    [204, 150, 104], [74, 46, 42], 0.5,
+  )
+  part(
+    [[hx + 0.012, hy + 0.035], [hx + 0.045, hy + 0.046], [hx + 0.07, hy + 0.02], [hx + 0.066, hy - 0.025], [hx + 0.02, hy - 0.03]],
+    dark, dark,
+  )
+  const eye = on(hx + 0.046, hy + 0.012)
+  spot(p, eye[0], eye[1], M.max(1.1, tall * 0.019), 1.3, [70, 170, 255], 1, near)
+  // the loose end of the scarf
+  const tail: Point[] = []
+  for (let i = 0; i <= 5; i++) tail.push([hx - 0.05 - i * 0.055 * wind, hy - 0.07 + flap(i / 4) * 0.9 - i * 0.006])
+  part([...tail, ...tail.map(([x, y], i): Point => [x, y - 0.045 + i * 0.005]).reverse()], [158, 78, 50], [92, 42, 34])
 }
 
 function storm(p: Panorama, t: number) {
@@ -879,7 +1074,7 @@ export function frame(p: Panorama, dt: number): Uint8ClampedArray {
     }
   } else if (p.time > p.nextWorm) summon(p)
 
-  walker(p)
+  walker(p, dt)
 
   let kept = 0
   for (const s of p.grains) {
