@@ -67,3 +67,36 @@ test('/dune level auto says both the way to compaction and the context', async (
   expect(text).toContain('압축까지')
   expect(text).toContain('(컨텍스트 17%)')
 })
+
+test('opened as claude the desert waits for /dune, and a reload keeps the choice', async ($, on) => {
+  let state: string | undefined
+  const env: Record<string, string> = { DUNE_STAGE: '/tmp/dune-stage-test', DUNE_OFF: '1' }
+  on('env.get', (_, e) => ({ value: env[e.name] }))
+  on('store.get', () => ({ value: undefined }))
+  on('session.usage', () => ({
+    value: { context: { tokens: 0, window: 1_000_000, percent: 0 } } as never,
+  }))
+  on('fs.read', () => ({ value: state ?? '' }))
+  on('fs.write', (_, e) => {
+    state = e.text
+
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const start = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const isOn = () => JSON.parse(state!).isOn
+
+  await start()
+  expect(isOn()).toBe(false)
+
+  await $.command.run({
+    command: 'dune',
+    args: '',
+    presentation: { isFullscreen: true, columns: 120 },
+  })
+  expect(isOn()).toBe(true)
+
+  await start()
+  expect(isOn()).toBe(true)
+})

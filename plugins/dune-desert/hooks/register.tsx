@@ -91,8 +91,11 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     stage = await $.env.get('DUNE_STAGE')
-    // starting it through stage/dune is asking for it
-    isOn = !!stage || (await $.store.get('isOn')) !== false
+    if (stage) {
+      // a reload keeps what /dune chose; stage/bin/claude starts hidden
+      const kept = await $.fs.read(`${stage}/state.json`).catch(() => null)
+      isOn = kept ? JSON.parse(kept).isOn : !(await $.env.get('DUNE_OFF'))
+    } else isOn = (await $.store.get('isOn')) !== false
     if (stage) mode = 'stage'
     else if ((await $.store.get('mode')) === 'full') mode = 'full'
     const over = await $.store.get('stageOpacity')

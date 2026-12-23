@@ -1,0 +1,35 @@
+#!/bin/sh
+# With this folder first in PATH, `claude` opens through ../dune: the desert is
+# off until /dune is typed. Anything but a chat in a terminal goes to the real claude.
+here=$(cd "$(dirname "$0")" && pwd -P)
+
+real=
+IFS=:
+for dir in $PATH; do
+  [ -x "$dir/claude" ] || continue
+  [ "$dir/claude" -ef "$here/claude" ] && continue
+  real=$dir/claude
+  break
+done
+unset IFS
+if [ -z "$real" ]; then
+  echo 'claude: command not found' >&2
+  exit 127
+fi
+
+# DUNE_STAGE: already inside dune
+[ -z "$DUNE_STAGE" ] && [ -t 0 ] && [ -t 1 ] || exec "$real" "$@"
+command -v python3 >/dev/null && command -v node >/dev/null || exec "$real" "$@"
+
+case "$1" in
+  accept-program|agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|\
+  plugin|plugins|purge|respawn|rm|setup-token|stop|kill|ultrareview|update|upgrade)
+    exec "$real" "$@" ;;
+esac
+for arg; do
+  case "$arg" in
+    -p|--print|-v|--version|-h|--help|--bg|--background|--tmux|--tmux=*) exec "$real" "$@" ;;
+  esac
+done
+
+DUNE_OFF=1 exec "$here/../dune" "$@"

@@ -1,6 +1,6 @@
 # dune-desert
 
-Claude Code를 쓰는 동안 컨텍스트가 찰수록 화면에 모래사막이 차오릅니다. 자동 압축 직전이면 모래가 화면을 거의 다 덮고, 가끔 모래벌레가 솟습니다.
+Claude Code를 쓰는 동안 컨텍스트가 찰수록 화면에 모래사막이 차오릅니다. 자동 압축 직전이면 모래가 화면을 거의 다 덮고, 가끔 모래벌레가 솟습니다. 프레맨이 모래걷기로 지나갑니다.
 
 ## 필요한 것
 
@@ -34,6 +34,16 @@ dune
 dune --resume
 ```
 
+### `claude`로 시작하고 `/dune`으로 켜기
+
+`~/.zshrc` 맨 아래에 이 줄을 넣고 새 터미널을 엽니다.
+
+```
+export PATH="$HOME/.claude/plugins/marketplaces/bulmandu-skills/plugins/dune-desert/stage/bin:$PATH"
+```
+
+이제 `claude`는 사막이 꺼진 채로 시작합니다. 대화창에 `/dune`을 넣으면 켜지고, 한 번 더 넣으면 꺼집니다. `claude -p`나 `claude mcp` 같은 명령은 원래대로 돕니다. 되돌리려면 그 줄을 지웁니다.
+
 ## 조절하기
 
 켠 다음 대화창에 입력합니다.
@@ -60,3 +70,5 @@ dune --resume
 ```
 rm ~/.local/bin/dune
 ```
+
+`~/.zshrc`에 줄을 넣었다면 그 줄도 지웁니다.

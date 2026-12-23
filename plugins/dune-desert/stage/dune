@@ -95,6 +95,23 @@ def draw(name, width, height, columns, rows, new, old, most_bytes=MOST_BYTES):
     return b''.join((*out, DROP(old), b'\x1b[r\x1b8\x1b[?2026l'))
 
 
+def is_on(folder):
+    """What the mod last wrote; before that, on unless started by bin/claude."""
+    try:
+        with open(os.path.join(folder, 'state.json')) as f:
+            return json.load(f)['isOn']
+    except (OSError, ValueError):
+        return not os.environ.get('DUNE_OFF')
+
+
+def start_painter(folder):
+    return subprocess.Popen(
+        ['node', os.path.join(HERE, 'stage.mjs'), folder],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=open(os.path.join(folder, 'error.log'), 'wb'), start_new_session=True,
+    )
+
+
 def main():
     folder = tempfile.mkdtemp(prefix='dune-stage-', dir='/tmp')
     size = lambda: fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
@@ -107,11 +124,9 @@ def main():
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, start)
         os.execvpe(command[0], command, env)
-    painter = subprocess.Popen(
-        ['node', os.path.join(HERE, 'stage.mjs'), folder],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=open(os.path.join(folder, 'error.log'), 'wb'), start_new_session=True,
-    )
+    painter = None  # started the first time the desert is on
+    is_new = True
+    look_at = 0.0
     before = termios.tcgetattr(0)
     tty.setraw(0)
     wake_r, wake_w = os.pipe()
@@ -133,11 +148,17 @@ def main():
     most_bytes = MOST_BYTES
     turn = 0
     status = 0
-    fds = [0, child, painter.stdout.fileno(), wake_r]
+    fds = [0, child, wake_r]
 
     try:
         while True:
             now = time.monotonic()
+            if is_new and now >= look_at:
+                look_at = now + 0.5
+                if is_on(folder):
+                    is_new = False
+                    painter = start_painter(folder)
+                    fds.append(painter.stdout.fileno())
             if painter and not asked and not picture and screen.full:
                 # a hidden tab does not answer: then try only now and then
                 due = sent_at + (2 if waiting or refused >= 10 else 1 / FPS if shown or not sent_at else 0.5)
