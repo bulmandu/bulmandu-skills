@@ -31,6 +31,7 @@ test('the band draws the desert as a real picture', async ($, on) => {
 
     return { value: undefined }
   })
+  on('env.get', () => ({ value: undefined }))
 
   const ui = await $.ui.mount(BAND)
 
@@ -99,4 +100,14 @@ test('opened as claude the desert waits for /dune, and a reload keeps the choice
 
   await start()
   expect(isOn()).toBe(true)
+})
+
+test('under stage/dune no band is drawn, even before the session has started', async ($, on) => {
+  on('env.get', (_, e) => ({ value: e.name === 'DUNE_STAGE' ? '/tmp/dune-stage-test' : undefined }))
+  on('fs.write', () => ({ value: undefined }))
+
+  const ui = await $.ui.mount(BAND)
+
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await ui.unmount()
 })

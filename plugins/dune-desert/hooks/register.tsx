@@ -237,7 +237,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (mode !== 'band') return next(e)
+    // the first draw can come before session.start has set the mode
+    if (mode !== 'band' || (await $.env.get('DUNE_STAGE'))) return next(e)
     const { hasSurvey, isCollapsed, maxRows, bodyColumns } = e.props
     const isShown = isOn && e.surface === 'terminal' && !hasSurvey && maxRows >= 3
     if (!isShown || isCollapsed) shown = null
